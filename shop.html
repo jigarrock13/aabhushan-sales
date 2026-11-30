@@ -917,6 +917,7 @@ footer h5{font-size:10.5px;font-weight:800;letter-spacing:.26em;text-transform:u
     <div class="togglerow">
       <label><input type="checkbox" id="f_best"> Best seller</label>
     </div>
+    <div class="fld"><label>Social publishing (optional)</label><div class="togglerow"><label><input type="checkbox" id="f_pinterest"> Schedule main photo on Pinterest</label></div><div class="togglerow"><label><input type="checkbox" id="f_instagram"> Schedule main photo on Instagram</label></div><div class="note">Only selected designs are queued. Captions omit wholesale rates; check the photo itself for visible prices. Each platform publishes a design at most once unless an administrator explicitly resets it.</div></div>
     <button class="btn-wine" id="saveProd">Save product</button>
     <button class="btn-soft hide" id="dupProd">Duplicate as new product</button>
     <button class="btn-danger hide" id="delProd">Remove product</button>
@@ -1708,6 +1709,7 @@ function updateSubSelect(selSub){
 function openForm(id, asDup){
   editingId = asDup ? null : id;
   pendingFiles = []; formImages = [];
+  $("#f_pinterest").checked = false; $("#f_instagram").checked = false;
   const p = id ? products.find(x => x.id === id) : null;
   $("#formTitle").textContent = editingId ? "Edit product" : "Add product";
   $("#f_name").value = p ? (asDup ? p.name + " (copy)" : p.name) : "";
@@ -1783,7 +1785,13 @@ async function saveProduct(){
   };
   if (hasNewCols){ row.price_unit = "per piece"; row.best_seller = $("#f_best").checked; }
   if (!hasPackingCol) delete row.pieces_per_box;
-  let res = editingId ? await sb.from("products").update(row).eq("id", editingId) : await sb.from("products").insert(row);
+  const platforms = [$("#f_pinterest").checked ? "pinterest" : null, $("#f_instagram").checked ? "instagram" : null].filter(Boolean);
+  const writeProduct = async () => {
+    let query = editingId ? sb.from("products").update(row).eq("id", editingId) : sb.from("products").insert(row);
+    if (platforms.length) query = query.select("id").single();
+    return await query;
+  };
+  let res = await writeProduct();
   if (res.error && /price_unit|best_seller|price_per_piece|pieces_per_box|minimum_order_boxes|stock_status|column/i.test(res.error.message)){
     const msg = res.error.message;
     hasNewCols = false; delete row.price_unit; delete row.best_seller;
@@ -1791,12 +1799,19 @@ async function saveProduct(){
     if (/price_per_piece/i.test(msg)) delete row.price_per_piece;
     if (/minimum_order_boxes/i.test(msg)) delete row.minimum_order_boxes;
     if (/stock_status/i.test(msg)) delete row.stock_status;
-    res = editingId ? await sb.from("products").update(row).eq("id", editingId) : await sb.from("products").insert(row);
+    res = await writeProduct();
     if (!res.error) toast("Saved — run the small SQL upgrade to enable rate units & best sellers");
   }
   if (res.error) return toast(res.error.message);
+  let socialMessage = "";
+  if (platforms.length) {
+    try {
+      const queued = await sb.rpc("enqueue_social_product", {p_product_id:String(res.data.id),p_platforms:platforms});
+      socialMessage = queued.error ? " — social queue failed; reopen product to try again" : queued.data ? " — social posting queued" : " — already queued or processed";
+    } catch { socialMessage = " — social queue unconfirmed; reopen product to check"; }
+  }
   closeAll(); await loadAll(); render(); buildScrollers(); buildCategoryCards();
-  toast(editingId ? "Updated ✓" : "Added ✓");
+  toast((editingId ? "Updated ✓" : "Added ✓") + socialMessage);
 }
 async function deleteProduct(){
   if (!editingId || !confirm("Remove this product?")) return;
